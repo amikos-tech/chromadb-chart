@@ -76,6 +76,13 @@ Returns the proper initImage name.
 {{- end }}
 
 {{/*
+Returns the port exposed by the Service. Defaults to the Chroma server port.
+*/}}
+{{- define "chromadb.servicePort" -}}
+{{- .Values.service.port | default .Values.chromadb.serverHttpPort -}}
+{{- end }}
+
+{{/*
 Common labels
 */}}
 {{- define "chart.labels" -}}
