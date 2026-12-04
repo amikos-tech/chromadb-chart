@@ -6,7 +6,7 @@ For tips and recipes, check out the Chroma cookbook: https://cookbook.chromadb.d
 You can access your Chroma instance by forwarding the port to your local machine:
 
 ```bash
-kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "chart.fullname" . }} {{ .Values.chromadb.serverHttpPort }}:{{ .Values.chromadb.serverHttpPort }}
+kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "chart.fullname" . }} {{ .Values.chromadb.serverHttpPort }}:{{ include "chromadb.servicePort" . }}
 ```
 
 {{- if and (semverCompare "< 1.0.0" (include "chromadb.apiVersion" .)) (.Values.chromadb.auth.enabled) }}

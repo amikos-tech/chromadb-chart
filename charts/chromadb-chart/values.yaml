@@ -47,6 +47,11 @@ serviceAccount:
 service:
   type: ClusterIP  # ClusterIP, NodePort, LoadBalancer
   nodePort: null
+  # Port exposed by the Service. Defaults to chromadb.serverHttpPort.
+  port: null
+  # Container port (number or name) the Service routes to. Defaults to chromadb.serverHttpPort.
+  # Point it at an extra container (e.g. a TLS-terminating proxy) to put that container in front of Chroma.
+  targetPort: null
 
 ingress:
   enabled: false
@@ -88,6 +93,12 @@ nodeSelector: { }
 tolerations: [ ]
 
 affinity: { }
+
+# Additional containers added to the Chroma pod (e.g. a TLS-terminating proxy sidecar).
+extraContainers: [ ]
+
+# Additional volumes added to the Chroma pod, to be mounted by extraContainers.
+extraVolumes: [ ]
 
 podSpec:
   terminationGracePeriodSeconds: 5

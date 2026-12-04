@@ -64,6 +64,16 @@ get_statefulset_value() {
   echo "$output" | yq eval "$expr" -
 }
 
+get_template_value() {
+  local template="$1" expr="$2"; shift 2
+  local output
+  output=$(helm template test "$CHART_DIR" "$@" --show-only "$template" 2>&1) || {
+    echo "TEMPLATE_ERROR: $output" >&2
+    return 1
+  }
+  echo "$output" | yq eval "$expr" -
+}
+
 assert_equal() {
   local desc="$1" actual="$2" expected="$3"
   if [ "$actual" = "$expected" ]; then
@@ -331,6 +341,33 @@ echo ""
 echo "34. Default image uses latest chart appVersion"
 default_image=$(get_statefulset_value '.spec.template.spec.containers[] | select(.name == "chromadb") | .image')
 assert_equal "default image tag is 1.5.3" "$default_image" "ghcr.io/chroma-core/chroma:1.5.3"
+
+echo ""
+echo "35. Service port and targetPort default to serverHttpPort"
+svc_port=$(get_template_value templates/service.yaml '.spec.ports[0].port' --set 'chromadb.serverHttpPort=9000')
+assert_equal "service port follows serverHttpPort" "$svc_port" "9000"
+svc_target=$(get_template_value templates/service.yaml '.spec.ports[0].targetPort' --set 'chromadb.serverHttpPort=9000')
+assert_equal "service targetPort follows serverHttpPort" "$svc_target" "9000"
+
+echo ""
+echo "36. Service port and targetPort overrides"
+svc_port=$(get_template_value templates/service.yaml '.spec.ports[0].port' --set 'service.port=443' --set 'service.targetPort=https')
+assert_equal "service port override" "$svc_port" "443"
+svc_target=$(get_template_value templates/service.yaml '.spec.ports[0].targetPort' --set 'service.port=443' --set 'service.targetPort=https')
+assert_equal "service targetPort accepts a named port" "$svc_target" "https"
+ingress_port=$(get_template_value templates/ingress.yaml '.spec.rules[0].http.paths[0].backend.service.port.number' --set 'ingress.enabled=true' --set 'service.port=443')
+assert_equal "ingress backend follows service port" "$ingress_port" "443"
+
+echo ""
+echo "37. extraContainers and extraVolumes"
+containers=$(get_statefulset_value '[.spec.template.spec.containers[].name] | join(",")')
+assert_equal "only chromadb container by default" "$containers" "chromadb"
+containers=$(get_statefulset_value '[.spec.template.spec.containers[].name] | join(",")' \
+  --set 'extraContainers[0].name=tls-proxy' --set 'extraContainers[0].image=nginx:stable-alpine')
+assert_equal "extra container is appended" "$containers" "chromadb,tls-proxy"
+volume=$(get_statefulset_value '.spec.template.spec.volumes[] | select(.name == "tls-certs") | .secret.secretName' \
+  --set 'extraVolumes[0].name=tls-certs' --set 'extraVolumes[0].secret.secretName=chroma-tls')
+assert_equal "extra volume is rendered" "$volume" "chroma-tls"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

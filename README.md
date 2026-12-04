@@ -115,6 +115,12 @@ helm install chroma chroma/chromadb --set chromadb.allowReset=true
 | `chromadb.extraConfig`                              | object  | `{}`                                  | Extra config keys merged into the v1 server config (>= 1.0.0). Overrides chart-managed keys. See [Extra Config](#extra-config).                                                                                                                                                                           |
 | `commonLabels`                                      | object  | `{}`                                  | Additional labels applied to all chart resources (StatefulSet, Service, Ingress, ConfigMaps, Secrets, PVCs, test Jobs).                                                                                                                                                                                    |
 | `podLabels`                                         | object  | `{}`                                  | Additional labels applied to pods only. Does not affect `matchLabels`.                                                                                                                                                                                                                                     |
+| `service.type`                                      | string  | `ClusterIP`                           | Service type (`ClusterIP`, `NodePort`, `LoadBalancer`). |
+| `service.nodePort`                                  | int     | `null`                                | Node port, when `service.type` is `NodePort`. |
+| `service.port`                                      | int     | `null`                                | Port exposed by the Service (also used by the Ingress backend). Defaults to `chromadb.serverHttpPort`. |
+| `service.targetPort`                                | int/string | `null`                                | Container port (number or name) the Service routes to. Defaults to `chromadb.serverHttpPort`. Point it at a port of an extra container to put that container in front of Chroma. |
+| `extraContainers`                                   | list    | `[]`                                  | Additional containers added to the Chroma pod. See [TLS with a sidecar proxy](#tls-with-a-sidecar-proxy). |
+| `extraVolumes`                                      | list    | `[]`                                  | Additional pod volumes, to be mounted by `extraContainers`. |
 
 ### Legacy values for `< 1.0.0`
 
@@ -319,6 +325,83 @@ chromadb:
 > Overriding `port` or `listen_address` via `extraConfig` is **not allowed** and will cause
 > template rendering to fail. Use `chromadb.serverHttpPort` and `chromadb.serverHost` instead
 > so that the Service, container port, and health probes remain in sync.
+
+## TLS with a sidecar proxy
+
+Chroma does not terminate TLS itself. An Ingress only encrypts traffic up to the ingress controller: in-cluster
+clients that talk to the Service, and the hop from the controller to the pod, stay in plain HTTP. To encrypt
+traffic all the way to the pod without a service mesh, run a TLS-terminating proxy next to Chroma with
+`extraContainers` and route the Service to it.
+
+The example below uses nginx. Create the certificate secret and the proxy configuration first:
+
+```bash
+kubectl create secret tls chroma-tls --cert=tls.crt --key=tls.key
+kubectl create configmap chroma-tls-proxy --from-file=default.conf
+```
+
+`default.conf`:
+
+```nginx
+server {
+    listen 8443 ssl;
+    ssl_certificate     /etc/nginx/certs/tls.crt;
+    ssl_certificate_key /etc/nginx/certs/tls.key;
+
+    client_max_body_size 40m; # keep in sync with chromadb.maxPayloadSizeBytes
+
+    location / {
+        proxy_pass http://127.0.0.1:8000; # chromadb.serverHttpPort
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
+
+Then install the chart with:
+
+```yaml
+service:
+  port: 443
+  targetPort: https
+
+extraContainers:
+  - name: tls-proxy
+    image: nginx:stable-alpine
+    ports:
+      - name: https
+        containerPort: 8443
+    readinessProbe:
+      tcpSocket:
+        port: https
+    volumeMounts:
+      - name: tls-proxy-config
+        mountPath: /etc/nginx/conf.d
+        readOnly: true
+      - name: tls-certs
+        mountPath: /etc/nginx/certs
+        readOnly: true
+
+extraVolumes:
+  - name: tls-proxy-config
+    configMap:
+      name: chroma-tls-proxy
+  - name: tls-certs
+    secret:
+      secretName: chroma-tls
+```
+
+Chroma is then reachable at `https://<release>-chromadb:443`.
+
+Notes:
+
+- The Service no longer exposes the plain HTTP port, but Chroma still listens on it inside the pod. Use a
+  `NetworkPolicy` to restrict direct access to `chromadb.serverHttpPort` on the pod IP.
+- When combined with `ingress.enabled`, the Ingress backend is the HTTPS Service port: tell your ingress controller
+  to speak HTTPS to the backend (e.g. `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`).
+- The `helm test` hooks call the Service over plain HTTP, so they do not exercise the TLS endpoint.
 
 ## References
 
